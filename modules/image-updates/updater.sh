@@ -137,6 +137,27 @@ snapshot_k3s_db() { # k3s is stopped
 
 write_record() { write_state "$RECORD" "$(jq -nc --arg f "$1" --arg t "$2" --arg p "$3" '{from: $f, to: $t, phase: $p}')"; } # from, to, phase
 
+# The update owns the backup: with a backup target, no install without a fresh
+# backup. The module names the unit when the image has one; that unit skips
+# every run while the record exists (an install or its health gate in flight).
+BACKUP_UNIT="${LIBREPOD_BACKUP_UNIT:-}"
+BACKUP_PARTUUID="${LIBREPOD_BACKUP_PARTUUID:-/etc/librepod/backup-partuuid}"
+BY_PARTUUID="${LIBREPOD_BY_PARTUUID:-/dev/disk/by-partuuid}"
+
+# Fails with why in BACKUP_ERR. A run already going (the timer's) is joined:
+# systemctl waits for it and reports its result.
+backup() {
+  if [ -z "$BACKUP_UNIT" ] || [ ! -e "$BACKUP_PARTUUID" ]; then
+    echo "librepod-update: no backup target; installing $INSTALL_TO without a backup"
+    return 0
+  fi
+  local uuid; uuid=$(cat "$BACKUP_PARTUUID" 2>/dev/null || true)
+  if [ -z "$uuid" ] || [ ! -e "$BY_PARTUUID/$uuid" ]; then BACKUP_ERR="the backup disk is missing"; return 1; fi
+  set_status installing "backing up before installing $INSTALL_TO"
+  systemctl start "$BACKUP_UNIT" || { BACKUP_ERR="the backup failed"; return 1; }
+}
+backup_running() { [ -n "$BACKUP_UNIT" ] && [[ $(systemctl show -P ActiveState "$BACKUP_UNIT") =~ ^(de)?activating$ ]]; }
+
 # The one way out of an install that fails: k3s runs again and only FAILED is
 # left behind. Best effort, in a subshell without errexit: k3s must start even
 # if a step before it fails. Reads the globals install_version sets, as the
@@ -156,10 +177,17 @@ abort_install() {
 # ends in abort_install.
 install_version() { # version
   INSTALL_TO=$1; INSTALL_FROM=$(booted_version)
+  if ! backup; then
+    fail_version "$1" # automatic updates skip it; the owner's request tries again, backup included
+    set_status failed "did not install $1: $BACKUP_ERR; still on $INSTALL_FROM"
+    return
+  fi
   trap abort_install EXIT # before the record: a failing sync inside its write would leave it behind
   drop_snapshot # before the record too: with a record, an older snapshot is one fallback would restore
   write_record "$INSTALL_FROM" "$1" snapshot
   set_status installing "installing $1"
+  # The record stops new backup runs; one that started before it ends first.
+  while backup_running; do sleep 1; done
   systemctl stop k3s.service
   snapshot_k3s_db
   # shortcut: a test hook for the VM's power-cut scenario; nothing in production sets it
