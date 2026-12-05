@@ -111,9 +111,9 @@ then, with nothing known to install, is dropped.
   fetched and verified, so the new version could not update itself), or `did
   not finish` (a panic, a hang or a power cut).
 - `failed`, with `detail` saying which: the download did not finish; the
-  backup before the install failed, or the backup disk is missing (nothing
-  was installed, and the version is in `failedVersions`); the
-  install stopped (k3s runs again, and the version is in `failedVersions`); a
+  backup before the install failed, did not run (it wrote no archive), or the
+  backup disk is missing (nothing was installed, and the version is in
+  `failedVersions`); the install stopped (k3s runs again, and the version is in `failedVersions`); a
   power cut interrupted it before the new version was written (nothing
   changed, and the version is not in the list); k3s's data could not be
   restored; or the record of the install in flight was unreadable.
@@ -123,6 +123,11 @@ then, with nothing known to install, is dropped.
   already running is waited for, not repeated. No backup starts while an
   install or its health gate is in flight; a scheduled run that falls then is
   skipped. A device without a backup disk installs without a backup.
+- A backup counts only if it wrote an archive: after each one, the backup
+  touches `/var/lib/librepod/backup/last-success`, and the install needs it
+  touched since the backup started. A backup that exits without an
+  archive (the disk is not mounted, say) stops the install with `the backup
+  did not run`.
 - A download that did not finish is tried again at the next check (at boot,
   every 6 hours, `check`, or a new channel) or when the owner asks to install.
   Until then the state stays `failed`. A newer version downloads as usual.

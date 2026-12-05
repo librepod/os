@@ -5,16 +5,20 @@
 # reboots. An install waits for a backup that is already running and stops k3s
 # only after it; a backup started while an install is in flight is skipped and
 # leaves k3s stopped; the timer's Persistent catch-up during a new version's
-# health gate is skipped; a failed backup aborts the install, reason in status.
+# health gate is skipped; a failed backup aborts the install, reason in status,
+# and so does a backup that exits 0 without writing an archive.
 { pkgs }:
 
 let
   # Logs its start and end; holds while hold-backup exists, fails while backup-fails does.
+  # On success it stamps as modules/borgmatic's hook does, unless no-archive exists
+  # (borgmatic's soft skip: exit 0, no archive).
   fakeBackup = pkgs.writeShellScript "fake-backup" ''
     echo backup-start >> /run/test/order
     while [ -e /run/test/hold-backup ]; do sleep 0.2; done
     echo backup-end >> /run/test/order
-    [ ! -e /run/test/backup-fails ]
+    [ ! -e /run/test/backup-fails ] || exit 1
+    [ -e /run/test/no-archive ] || { mkdir -p /var/lib/librepod/backup && touch /var/lib/librepod/backup/last-success; }
   '';
 in
 pkgs.testers.runNixOSTest {
@@ -133,5 +137,16 @@ pkgs.testers.runNixOSTest {
         assert status()["state"] == "failed", status()
         machine.succeed("systemctl is-active k3s.service", f"test ! -e {S}/record.json")
         assert order().count("backup-start") == 3 and order().count("k3s-stop") == 1, order()
+
+    with subtest("a backup that exits 0 without an archive aborts the install"):
+        machine.succeed(
+            "rm /run/test/backup-fails && touch /run/test/no-archive",
+            "touch -d '1 hour ago' /var/lib/librepod/backup/last-success",  # an earlier archive's
+            "librepod-update install now",
+        )
+        wait_detail("did not install 0.5.1: the backup did not run (is the backup disk mounted?); still on 0.5.0")
+        assert status()["state"] == "failed", status()
+        machine.succeed("systemctl is-active k3s.service", f"test ! -e {S}/record.json")
+        assert order().count("backup-start") == 4 and order().count("k3s-stop") == 1, order()
   '';
 }

@@ -143,6 +143,7 @@ write_record() { write_state "$RECORD" "$(jq -nc --arg f "$1" --arg t "$2" --arg
 BACKUP_UNIT="${LIBREPOD_BACKUP_UNIT:-}"
 BACKUP_PARTUUID="${LIBREPOD_BACKUP_PARTUUID:-/etc/librepod/backup-partuuid}"
 BY_PARTUUID="${LIBREPOD_BY_PARTUUID:-/dev/disk/by-partuuid}"
+BACKUP_STAMP="${LIBREPOD_BACKUP_STAMP:-/var/lib/librepod/backup/last-success}" # touched after each archive
 
 # Fails with why in BACKUP_ERR. A run already going (the timer's) is joined:
 # systemctl waits for it and reports its result.
@@ -154,7 +155,14 @@ backup() {
   local uuid; uuid=$(cat "$BACKUP_PARTUUID" 2>/dev/null || true)
   if [ -z "$uuid" ] || [ ! -e "$BY_PARTUUID/$uuid" ]; then BACKUP_ERR="the backup disk is missing"; return 1; fi
   set_status installing "backing up before installing $INSTALL_TO"
+  # Success without an archive is no backup: a unit condition, ExecCondition
+  # and borgmatic's soft skip (disk not mounted) all exit 0. A joined run's
+  # archive may predate this call, never the run.
+  local since run; since=$(date +%s) # the stamp's clock, not now()
+  if backup_running; then run=$(systemctl show -P InactiveExitTimestamp --timestamp=unix "$BACKUP_UNIT"); since=${run#@}; fi
   systemctl start "$BACKUP_UNIT" || { BACKUP_ERR="the backup failed"; return 1; }
+  [ "$(stat -c %Y "$BACKUP_STAMP" 2>/dev/null || echo 0)" -ge "$since" ] ||
+    { BACKUP_ERR="the backup did not run (is the backup disk mounted?)"; return 1; }
 }
 backup_running() { [ -n "$BACKUP_UNIT" ] && [[ $(systemctl show -P ActiveState "$BACKUP_UNIT") =~ ^(de)?activating$ ]]; }
 

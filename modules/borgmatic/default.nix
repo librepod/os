@@ -123,6 +123,16 @@ let
             when = [ "create" ];
             run = [ "${preBackupScript}/bin/borgmatic-pre-backup" ];
           }
+          # Only after an archive is written: a soft skip (no disk) exits 0 without
+          # one. The updater's pre-install backup checks it (modules/image-updates).
+          {
+            after = "action";
+            when = [ "create" ];
+            states = [ "finish" ];
+            run = [
+              "${pkgs.coreutils}/bin/mkdir -p /var/lib/librepod/backup && ${pkgs.coreutils}/bin/touch /var/lib/librepod/backup/last-success"
+            ];
+          }
           {
             after = "configuration";
             when = [ "create" ];

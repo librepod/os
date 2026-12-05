@@ -32,15 +32,17 @@ pkgs.runCommand "image-updater-test"
     export CALLS_LOG=$T/calls.log STUBS LIBREPOD_UPDATES_DIR=$D LIBREPOD_RUN_DIR=$T/run \
       LIBREPOD_K3S_DB=$T/db LIBREPOD_OS_RELEASE=$T/os-release LIBREPOD_DEFINITIONS=/defs \
       TZDIR=${pkgs.tzdata}/share/zoneinfo LIBREPOD_BLESS_BOOT=$STUBS/bin/systemd-bless-boot \
-      LIBREPOD_BACKUP_PARTUUID=$T/backup-partuuid LIBREPOD_BY_PARTUUID=$T/by-partuuid
+      LIBREPOD_BACKUP_PARTUUID=$T/backup-partuuid LIBREPOD_BY_PARTUUID=$T/by-partuuid LIBREPOD_BACKUP_STAMP=$T/backup-stamp
     export PATH=$STUBS/bin:$PATH
     U=${updater}/bin/librepod-update
     mkdir -p $STUBS/bin
     stub() { printf '#!/bin/sh\necho "%s $*" >> "$CALLS_LOG"\n%s\n' "$1" "$2" > $STUBS/bin/$1; chmod +x $STUBS/bin/$1; }
     stub systemctl 'case "$*" in "start k3s"*) r=no; [ ! -e "$LIBREPOD_UPDATES_DIR/record.json" ] || r=yes; echo "record=$r" >> "$CALLS_LOG";;
       "stop k3s"*) [ ! -e "$STUBS/cut-on-stop" ] || kill -9 $PPID;;
-      "start borgmatic"*) [ ! -e "$STUBS/backup-fails" ];;
-      "show -P ActiveState borgmatic"*) if [ -e "$STUBS/backup-running" ]; then rm "$STUBS/backup-running"; echo activating; else echo inactive; fi;; esac'
+      "start borgmatic"*) [ ! -e "$STUBS/backup-fails" ] && { [ -e "$STUBS/no-archive" ] || touch "$LIBREPOD_BACKUP_STAMP"; };;
+      "show -P ActiveState borgmatic"*) n=$(cat "$STUBS/backup-running" 2>/dev/null || echo 0) # activating that many times
+        if [ "$n" -gt 0 ]; then echo $((n - 1)) > "$STUBS/backup-running"; echo activating; else echo inactive; fi;;
+      "show -P InactiveExitTimestamp --timestamp=unix borgmatic"*) echo "@$(cat "$STUBS/run-started")";; esac'
     stub systemd-bless-boot 'cat "$STUBS/bless-status"; [ ! -e "$STUBS/bless-fails" ]'
     # list as 260 answers it: `list` names every version, a download held in the
     # slot (STUBS/held, any channel's) too; `list V` says whether the source has V.
@@ -59,7 +61,8 @@ pkgs.runCommand "image-updater-test"
       *" pending "*) [ -e "$STUBS/pending" ];; # 260 says yes while a download is acquired
     esac'
     fresh() { rm -rf $D $T/run $T/db $T/db.restore $STUBS/new-* $STUBS/*-fails $STUBS/pending $STUBS/held \
-                $T/backup-partuuid $T/by-partuuid $STUBS/backup-running; mkdir -p $D $T/run $T/db
+                $T/backup-partuuid $T/by-partuuid $T/backup-stamp $STUBS/backup-running $STUBS/run-started $STUBS/no-archive
+              mkdir -p $D $T/run $T/db
               echo before > $T/db/state.db; booted 0.5.0; echo good > $STUBS/bless-status; : > $CALLS_LOG; unset LIBREPOD_NOW; }
     booted() { echo "IMAGE_VERSION=$1" > $LIBREPOD_OS_RELEASE; }
     offer() { echo "$2" > $STUBS/new-$1; }                       # channel, version
@@ -265,10 +268,25 @@ pkgs.runCommand "image-updater-test"
     expect called "systemctl start borgmatic.service"; expect called "update --offline 0.5.1"
     expect [ "$(lineof 'start borgmatic')" -lt "$(lineof 'stop k3s')" ]
     # a run that started before the record ends before k3s stops
-    fresh; offer stable 0.5.1; target p1; disk p1; touch $STUBS/backup-running; $U install now; backs_up $U tick
-    expect [ "$(grep -c 'show -P ActiveState borgmatic' $CALLS_LOG)" = 2 ]
+    fresh; offer stable 0.5.1; target p1; disk p1; echo 2 > $STUBS/backup-running; date +%s > $STUBS/run-started
+    $U install now; backs_up $U tick
+    expect [ "$(grep -c 'show -P ActiveState borgmatic' $CALLS_LOG)" = 3 ]
     expect [ "$(lineof 'show -P ActiveState')" -lt "$(lineof 'stop k3s')" ]
     expect [ "$(lineof 'start borgmatic')" -lt "$(lineof 'show -P ActiveState')" ]
+    # the unit succeeds without an archive (a condition or borgmatic's soft skip): no install
+    for old in "1 hour ago" ""; do
+      fresh; offer stable 0.5.1; target p1; disk p1; touch $STUBS/no-archive; [ -z "$old" ] || touch -d "$old" $T/backup-stamp
+      $U install now; backs_up $U tick
+      expect called "start borgmatic"; expect not called "stop k3s"; expect [ ! -e $D/record.json ]
+      expect [ "$(st .state)/$(st .detail)" = "failed/did not install 0.5.1: the backup did not run (is the backup disk mounted?); still on 0.5.0" ]
+    done
+    # a joined run's archive counts, even one written before the call; one from before the run doesn't
+    for archived in 30:yes 90:no; do
+      fresh; offer stable 0.5.1; target p1; disk p1; touch $STUBS/no-archive; echo 1 > $STUBS/backup-running
+      echo $(($(date +%s) - 60)) > $STUBS/run-started; touch -d @$(($(date +%s) - ''${archived%:*})) $T/backup-stamp
+      $U install now; backs_up $U tick
+      if [ "''${archived#*:}" = yes ]; then expect called "update --offline 0.5.1"; else expect has "$(st .detail)" "did not run"; fi
+    done
     # the backup fails: nothing installed, k3s left alone, the reason in the status
     fresh; offer stable 0.5.1; target p1; disk p1; touch $STUBS/backup-fails; $U install now; backs_up $U tick
     expect not called "stop k3s"; expect not called "update --offline"; expect [ ! -e $D/record.json ]
