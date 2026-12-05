@@ -287,17 +287,22 @@ pkgs.runCommand "image-updater-test"
       $U install now; backs_up $U tick
       if [ "''${archived#*:}" = yes ]; then expect called "update --offline 0.5.1"; else expect has "$(st .detail)" "did not run"; fi
     done
-    # the backup fails: nothing installed, k3s left alone, the reason in the status
-    fresh; offer stable 0.5.1; target p1; disk p1; touch $STUBS/backup-fails; $U install now; backs_up $U tick
-    expect not called "stop k3s"; expect not called "update --offline"; expect [ ! -e $D/record.json ]
+    # the backup fails: nothing installed, k3s left alone, the reason in the status, the version not blamed
+    fresh; offer stable 0.5.1; target p1; disk p1; touch $STUBS/backup-fails; $U auto on; at UTC "2026-11-15 03:00"; backs_up $U tick
+    expect called "start borgmatic"; expect not called "stop k3s"; expect not called "update --offline"; expect [ ! -e $D/record.json ]
     expect [ "$(st .state)/$(st .detail)" = "failed/did not install 0.5.1: the backup failed; still on 0.5.0" ]
-    expect grep -qx 0.5.1 $D/failed-versions
-    # automatic updates don't try it again, and the reason stays
-    $U auto on; at UTC "2026-11-15 03:00"; : > $CALLS_LOG; backs_up $U tick
-    expect not called "start borgmatic"; expect has "$(st .detail)" "the backup failed"
-    # the owner's install tries again, backup included
-    rm $STUBS/backup-fails; $U install now; backs_up $U tick
+    expect not grep -qsx 0.5.1 $D/failed-versions; expect [ "$(st '.failedVersions | length')" = 0 ]
+    # automatic updates wait for the next window, and the reason stays until then
+    at UTC "2026-11-15 03:30"; : > $CALLS_LOG; backs_up $U tick; expect not called "start borgmatic"
+    at UTC "2026-11-15 12:00"; touch $D/check-now; backs_up $U tick
+    expect [ "$(st .state)/$(st .detail)" = "failed/did not install 0.5.1: the backup failed; still on 0.5.0" ]
+    rm $STUBS/backup-fails; at UTC "2026-11-16 02:10"; backs_up $U tick
     expect called "start borgmatic"; expect called "update --offline 0.5.1"
+    # the owner's install tries again at once, backup included
+    fresh; offer stable 0.5.1; target p1; disk p1; touch $STUBS/backup-fails; $U install now; backs_up $U tick
+    expect [ "$(st .state)" = failed ]; expect [ -e $T/run/backup-failed ]
+    rm $STUBS/backup-fails; $U install now; expect [ ! -e $T/run/backup-failed ]; backs_up $U tick
+    expect called "update --offline 0.5.1"
     # the backup disk is missing (or root's record is empty): no backup, no install
     fresh; offer stable 0.5.1; target p1; $U install now; backs_up $U tick
     expect not called "start borgmatic"; expect not called "stop k3s"

@@ -137,6 +137,9 @@ pkgs.testers.runNixOSTest {
         assert status()["state"] == "failed", status()
         machine.succeed("systemctl is-active k3s.service", f"test ! -e {S}/record.json")
         assert order().count("backup-start") == 3 and order().count("k3s-stop") == 1, order()
+        # Not the version's fault: automatic installs try again the next night.
+        machine.succeed("test -e /run/librepod-update/backup-failed")
+        assert status()["failedVersions"] == [], status()
 
     with subtest("a backup that exits 0 without an archive aborts the install"):
         machine.succeed(

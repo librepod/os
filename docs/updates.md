@@ -112,7 +112,7 @@ then, with nothing known to install, is dropped.
   not finish` (a panic, a hang or a power cut).
 - `failed`, with `detail` saying which: the download did not finish; the
   backup before the install failed, did not run (it wrote no archive), or the
-  backup disk is missing (nothing was installed, and the version is in
+  backup disk is missing (nothing was installed, and the version is not in
   `failedVersions`); the install stopped (k3s runs again, and the version is in `failedVersions`); a
   power cut interrupted it before the new version was written (nothing
   changed, and the version is not in the list); k3s's data could not be
@@ -128,6 +128,9 @@ then, with nothing known to install, is dropped.
   touched since the backup started. A backup that exits without an
   archive (the disk is not mounted, say) stops the install with `the backup
   did not run`.
+- After a backup that failed or did not run, automatic installs wait for the
+  next night window (or the next boot), and the state stays `failed` until
+  then. The owner's install tries again at once, backup included.
 - A download that did not finish is tried again at the next check (at boot,
   every 6 hours, `check`, or a new channel) or when the owner asks to install.
   Until then the state stays `failed`. A newer version downloads as usual.
