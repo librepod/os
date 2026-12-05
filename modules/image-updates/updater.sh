@@ -50,7 +50,7 @@ install_at() { # now inside the window, else the next 02:00 local
 # Automatic updates are on and the version hasn't failed here.
 auto_applies() {
   local v; v=$(available)
-  [ "$(setting auto)" = true ] && [ -n "$v" ] && ! in_failed "$v"
+  [ "$(setting auto)" = true ] && [ -n "$v" ] && ! in_failed "$v" && ! backup_failed_tonight
 }
 wants_night() { [ "$(request)" = tonight ] || auto_applies; }
 install_due() { [ "$(request)" = now ] || { in_window && wants_night; }; }
@@ -137,6 +137,38 @@ snapshot_k3s_db() { # k3s is stopped
 
 write_record() { write_state "$RECORD" "$(jq -nc --arg f "$1" --arg t "$2" --arg p "$3" '{from: $f, to: $t, phase: $p}')"; } # from, to, phase
 
+# The update owns the backup: with a backup target, no install without a fresh
+# backup. The module names the unit when the image has one; that unit skips
+# every run while the record exists (an install or its health gate in flight).
+BACKUP_UNIT="${LIBREPOD_BACKUP_UNIT:-}"
+BACKUP_PARTUUID="${LIBREPOD_BACKUP_PARTUUID:-/etc/librepod/backup-partuuid}"
+BY_PARTUUID="${LIBREPOD_BY_PARTUUID:-/dev/disk/by-partuuid}"
+BACKUP_STAMP="${LIBREPOD_BACKUP_STAMP:-/var/lib/librepod/backup/last-success}" # touched after each archive
+
+# Fails with why in BACKUP_ERR. A run already going (the timer's) is joined:
+# systemctl waits for it and reports its result.
+backup() {
+  if [ -z "$BACKUP_UNIT" ] || [ ! -e "$BACKUP_PARTUUID" ]; then
+    echo "librepod-update: no backup target; installing $INSTALL_TO without a backup"
+    return 0
+  fi
+  local uuid; uuid=$(cat "$BACKUP_PARTUUID" 2>/dev/null || true)
+  if [ -z "$uuid" ] || [ ! -e "$BY_PARTUUID/$uuid" ]; then BACKUP_ERR="the backup disk is missing"; return 1; fi
+  set_status installing "backing up before installing $INSTALL_TO"
+  # Success without an archive is no backup: a unit condition, ExecCondition
+  # and borgmatic's soft skip (disk not mounted) all exit 0. A joined run's
+  # archive may predate this call, never the run.
+  local since run; since=$(date +%s) # the stamp's clock, not now()
+  if backup_running; then run=$(systemctl show -P InactiveExitTimestamp --timestamp=unix "$BACKUP_UNIT"); since=${run#@}; fi
+  systemctl start "$BACKUP_UNIT" || { BACKUP_ERR="the backup failed"; return 1; }
+  [ "$(stat -c %Y "$BACKUP_STAMP" 2>/dev/null || echo 0)" -ge "$since" ] ||
+    { BACKUP_ERR="the backup did not run (is the backup disk mounted?)"; return 1; }
+}
+# Set after a failed backup: automatic installs wait for the next night window
+# (it holds this one's date); the owner's install request clears it.
+backup_failed_tonight() { [ "$(cat "$RUN_DIR/backup-failed" 2>/dev/null || true)" = "$(local_date -d "@$(now)" +%F)" ]; }
+backup_running() { [ -n "$BACKUP_UNIT" ] && [[ $(systemctl show -P ActiveState "$BACKUP_UNIT") =~ ^(de)?activating$ ]]; }
+
 # The one way out of an install that fails: k3s runs again and only FAILED is
 # left behind. Best effort, in a subshell without errexit: k3s must start even
 # if a step before it fails. Reads the globals install_version sets, as the
@@ -156,10 +188,19 @@ abort_install() {
 # ends in abort_install.
 install_version() { # version
   INSTALL_TO=$1; INSTALL_FROM=$(booted_version)
+  rm -f "$RUN_DIR/backup-failed" # a new attempt
+  if ! backup; then
+    # Says nothing about the version: not in FAILED. The next night window tries again.
+    mkdir -p "$RUN_DIR"; local_date -d "@$(now)" +%F > "$RUN_DIR/backup-failed"
+    set_status failed "did not install $1: $BACKUP_ERR; still on $INSTALL_FROM"
+    return
+  fi
   trap abort_install EXIT # before the record: a failing sync inside its write would leave it behind
   drop_snapshot # before the record too: with a record, an older snapshot is one fallback would restore
   write_record "$INSTALL_FROM" "$1" snapshot
   set_status installing "installing $1"
+  # The record stops new backup runs; one that started before it ends first.
+  while backup_running; do sleep 1; done
   systemctl stop k3s.service
   snapshot_k3s_db
   # shortcut: a test hook for the VM's power-cut scenario; nothing in production sets it
@@ -182,7 +223,7 @@ settle() { # available version or empty
   local v=$1
   [ -z "$UNREACHABLE" ] || return 0
   case $(current_state) in
-    done | rolled-back | failed) if [ -z "$v" ] || in_failed "$v" || [ "$v" = "$(failed_download)" ]; then return 0; fi ;;
+    done | rolled-back | failed) if [ -z "$v" ] || in_failed "$v" || [ "$v" = "$(failed_download)" ] || [ -e "$RUN_DIR/backup-failed" ]; then return 0; fi ;;
   esac
   if [ -n "$v" ] && wants_night; then # only a version is scheduled; decide drops an empty tonight in the window
     # shellcheck disable=SC2016 # jq variable
@@ -286,7 +327,7 @@ case "${1:-}" in
     refresh_status; cat "$STATUS" ;;
   install)
     case "${2:-}" in now|tonight) ;; *) usage ;; esac
-    write_state "$REQUEST" "$2"; rm -f "$RUN_DIR/download-failed"; start_service --no-block ;;
+    write_state "$REQUEST" "$2"; rm -f "$RUN_DIR/download-failed" "$RUN_DIR/backup-failed"; start_service --no-block ;;
   channel)
     case "${2:-}" in stable|beta) ;; *) usage ;; esac
     if [ "$2" != "$(setting channel)" ]; then

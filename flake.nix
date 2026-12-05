@@ -403,6 +403,8 @@
 
           image-updater-test = pkgs.callPackage ./checks/image-updater-test.nix { };
           image-health-test = pkgs.callPackage ./checks/image-health-test.nix { };
+          # VM (KVM): backups and installs never overlap.
+          update-backup-test = pkgs.callPackage ./checks/update-backup-test.nix { };
           installer-test = pkgs.callPackage ./checks/installer-test.nix { };
           onboarding-test = pkgs.callPackage ./checks/onboarding-test.nix { };
 
