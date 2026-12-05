@@ -343,6 +343,11 @@
               };
             assert c.environment.etc ? "librepod/sysupdate/beta/20-uki.transfer";
             assert c.systemd.services.librepod-update-fallback.before == [ "k3s.service" ];
+            # App data (OpenBao's too) is NFS-exported to this host only, never the LAN.
+            assert c.services.nfs.server.hostName == "127.0.0.1";
+            assert
+              builtins.match "/exports/k3s +127\\.0\\.0\\.1\\([^)]*\\)[[:space:]]*" c.services.nfs.server.exports
+              != null;
             pkgs.runCommand "image-profiles-eval"
               {
                 # Same as mk-device: evaluate fully, build nothing.
