@@ -164,12 +164,11 @@ in
     Persistent = true;
   };
 
-  # Ensure borgmatic runs after k3s is ready, and generate dynamic sources before backup
+  # Ensure borgmatic runs after k3s is ready, and generate dynamic sources before backup.
+  # Ordered after k3s, never wanting it: a run that modules/image-updates skips
+  # during an install would still start the k3s the install stopped.
   systemd.services.borgmatic = {
-    wants = [
-      "k3s.service"
-      "network-online.target"
-    ];
+    wants = [ "network-online.target" ];
     after = [
       "k3s.service"
       "network-online.target"
