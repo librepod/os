@@ -132,7 +132,8 @@ pkgs.testers.runNixOSTest {
         assert order().count("backup-start") == 2, order()
 
     with subtest("a failed backup aborts the install, and the status says why"):
-        machine.succeed("touch /run/test/backup-fails", "librepod-update install now")
+        # The install stopped above listed 0.5.1; a stale entry would hide one this run adds.
+        machine.succeed(f"rm -f {S}/failed-versions", "touch /run/test/backup-fails", "librepod-update install now")
         wait_detail("did not install 0.5.1: the backup failed; still on 0.5.0")
         assert status()["state"] == "failed", status()
         machine.succeed("systemctl is-active k3s.service", f"test ! -e {S}/record.json")
@@ -148,7 +149,7 @@ pkgs.testers.runNixOSTest {
             "librepod-update install now",
         )
         wait_detail("did not install 0.5.1: the backup did not run (is the backup disk mounted?); still on 0.5.0")
-        assert status()["state"] == "failed", status()
+        assert status()["state"] == "failed" and status()["failedVersions"] == [], status()
         machine.succeed("systemctl is-active k3s.service", f"test ! -e {S}/record.json")
         assert order().count("backup-start") == 4 and order().count("k3s-stop") == 1, order()
   '';
