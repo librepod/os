@@ -19,14 +19,16 @@
   # local-fs.target (emergency mode). Activation runs before systemd mounts it.
   system.activationScripts.k3s-export-source = "mkdir -p /mnt/k3s";
 
+  # Loopback only: the sole client is kubelet on this host (127.0.0.1 in the
+  # nfs-provisioner); the firewall is off, so nfsd itself binds to loopback too.
+  # no_root_squash: the provisioner and app initContainers mkdir/chown PV dirs as root.
   services.nfs = {
     server.enable = true;
+    server.hostName = "127.0.0.1";
     server.exports = ''
-      /exports/k3s      *(rw,sync,no_root_squash,crossmnt,subtree_check)
+      /exports/k3s      127.0.0.1(rw,sync,no_root_squash,crossmnt,subtree_check)
     '';
   };
-
-  networking.firewall.allowedTCPPorts = [ 2049 ];
 
   # PVs live on this export (the marketplace's nfs-provisioner mounts
   # 127.0.0.1:/exports/k3s), so k3s's own local-path provisioner goes.
