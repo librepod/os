@@ -88,7 +88,7 @@ then, with nothing known to install, is dropped.
 | `downloading` | `available` is being downloaded; a check starts it at once             |
 | `ready`       | downloaded, waiting for the owner's answer                             |
 | `scheduled`   | installs in the night window, at `installAt`                           |
-| `installing`  | stopping k3s, copying its data, writing the version, rebooting; it stays through the new version's first boot, until that version passes its health gate |
+| `installing`  | backing up (below), stopping k3s, copying its data, writing the version, rebooting; it stays through the new version's first boot, until that version passes its health gate |
 | `done`        | the new version passed its health gate; `detail` says `updated to X`   |
 | `rolled-back` | the new version failed its health gate, and the old one is back        |
 | `failed`      | the install did not happen (below); the old version still runs         |
@@ -111,10 +111,26 @@ then, with nothing known to install, is dropped.
   fetched and verified, so the new version could not update itself), or `did
   not finish` (a panic, a hang or a power cut).
 - `failed`, with `detail` saying which: the download did not finish; the
-  install stopped (k3s runs again, and the version is in `failedVersions`); a
+  backup before the install failed, did not run (it wrote no archive), or the
+  backup disk is missing (nothing was installed, and the version is not in
+  `failedVersions`); the install stopped (k3s runs again, and the version is in `failedVersions`); a
   power cut interrupted it before the new version was written (nothing
   changed, and the version is not in the list); k3s's data could not be
   restored; or the record of the install in flight was unreadable.
+- The install owns the backup. On a device with a backup disk
+  (`/etc/librepod/backup-partuuid`) and an image that backs up, every install
+  starts with a backup (`detail`: `backing up before installing X`); one
+  already running is waited for, not repeated. No backup starts while an
+  install or its health gate is in flight; a scheduled run that falls then is
+  skipped. A device without a backup disk installs without a backup.
+- A backup counts only if it wrote an archive: after each one, the backup
+  touches `/var/lib/librepod/backup/last-success`, and the install needs it
+  touched since the backup started. A backup that exits without an
+  archive (the disk is not mounted, say) stops the install with `the backup
+  did not run`.
+- After a backup that failed or did not run, automatic installs wait for the
+  next night window (or the next boot), and the state stays `failed` until
+  then. The owner's install tries again at once, backup included.
 - A download that did not finish is tried again at the next check (at boot,
   every 6 hours, `check`, or a new channel) or when the owner asks to install.
   Until then the state stays `failed`. A newer version downloads as usual.

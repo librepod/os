@@ -123,6 +123,16 @@ let
             when = [ "create" ];
             run = [ "${preBackupScript}/bin/borgmatic-pre-backup" ];
           }
+          # Only after an archive is written: a soft skip (no disk) exits 0 without
+          # one. The updater's pre-install backup checks it (modules/image-updates).
+          {
+            after = "action";
+            when = [ "create" ];
+            states = [ "finish" ];
+            run = [
+              "${pkgs.coreutils}/bin/mkdir -p /var/lib/librepod/backup && ${pkgs.coreutils}/bin/touch /var/lib/librepod/backup/last-success"
+            ];
+          }
           {
             after = "configuration";
             when = [ "create" ];
@@ -164,12 +174,11 @@ in
     Persistent = true;
   };
 
-  # Ensure borgmatic runs after k3s is ready, and generate dynamic sources before backup
+  # Ensure borgmatic runs after k3s is ready, and generate dynamic sources before backup.
+  # Ordered after k3s, never wanting it: a run that modules/image-updates skips
+  # during an install would still start the k3s the install stopped.
   systemd.services.borgmatic = {
-    wants = [
-      "k3s.service"
-      "network-online.target"
-    ];
+    wants = [ "network-online.target" ];
     after = [
       "k3s.service"
       "network-online.target"

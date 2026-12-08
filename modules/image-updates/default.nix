@@ -60,6 +60,9 @@ in
         environment = {
           inherit TZDIR;
           LIBREPOD_BLESS_BOOT = blessBoot; # tick settles a finished install too
+        }
+        // lib.optionalAttrs config.services.borgmatic.enable {
+          LIBREPOD_BACKUP_UNIT = "borgmatic.service"; # an install backs up first
         };
         serviceConfig = {
           Type = "oneshot";
@@ -100,6 +103,14 @@ in
           Type = "oneshot";
           ExecStart = "${updater}/bin/librepod-update finish";
         };
+      };
+
+      # The update owns the backup: librepod-update runs it before an install,
+      # and no other run starts while the record says an install or its health
+      # gate is in flight. The gate needs no ordering on borgmatic-recovery:
+      # nothing it checks is a workload or Flux, all that recovery touches.
+      borgmatic = lib.mkIf config.services.borgmatic.enable {
+        serviceConfig.ExecCondition = "${pkgs.coreutils}/bin/test ! -e /var/lib/librepod/updates/record.json";
       };
 
     };
