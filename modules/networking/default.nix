@@ -5,8 +5,13 @@
 }:
 
 {
+  # IPv6 stays link-local only: the stack is on (Matter over Thread, as used by
+  # Home Assistant, needs link-local IPv6 multicast on the LAN), but interfaces
+  # never take router advertisements, so there is no global address and no IPv6
+  # default route. The firewall is off, so a routable address would expose every
+  # listening service.
   networking = {
-    enableIPv6 = false;
+    enableIPv6 = true;
     hostName = lib.mkDefault "librepod";
 
     # The global useDHCP flag is deprecated, therefore explicitly set to false here.
@@ -26,6 +31,14 @@
 
     # TODO: Enable firewall and configure it properly
     firewall.enable = lib.mkDefault false;
+  };
+
+  # Applied to interfaces created after boot, so scripted and networkd-managed
+  # links alike get link-local addresses only.
+  boot.kernel.sysctl = {
+    "net.ipv6.conf.default.accept_ra" = 0;
+    "net.ipv6.conf.default.autoconf" = 0;
+    "net.ipv6.conf.default.forwarding" = 0;
   };
 
   # mDNS: every appliance answers at <hostname>.local on the LAN
