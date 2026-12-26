@@ -1,4 +1,4 @@
-name: Release (Unstable)
+name: "auto · unstable (master)"
 
 on:
   push:
