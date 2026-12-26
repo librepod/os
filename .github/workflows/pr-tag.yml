@@ -1,4 +1,4 @@
-name: PR Dev Tags
+name: "auto · PR dev tags"
 
 on:
   pull_request:
