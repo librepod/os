@@ -172,6 +172,21 @@ nix build .#image-e2e -L   # the image installed, booted and updated in a QEMU V
 
 `image-e2e` installs the appliance image on a VM's disks with `librepod-install` and boots it, with the device's identity outside Nix (see `modules/identity`). It also covers the update flow: stable and beta updates, a rollback with k3s's data restored, and a power cut during an install. It takes 45–90 min and needs x86_64-linux with KVM (`/dev/kvm` writable). Nix caches the result, so add `--rebuild` to run it again on unchanged code.
 
+### Beads (maintainer only)
+
+The maintainer tracks issues with [beads](https://github.com/steveyegge/beads) (`bd`) on a
+private Dolt server; contributors don't need it and can skip this. Maintainers run once per clone:
+
+```bash
+git config core.hooksPath scripts/git-hooks
+```
+
+`bd` trusts a Dolt server separately for each worktree path, so it refuses to
+connect from a new git worktree. The `post-checkout` hook copies the main
+checkout's trust to every new worktree (it needs `jq`). On a new machine, confirm
+the server once in the main checkout with
+`BEADS_DOLT_SERVER_HOST=<host> bd dolt status`.
+
 ## Branching & Releases
 
 LibrePod OS uses trunk-based development — there is no `develop` branch.

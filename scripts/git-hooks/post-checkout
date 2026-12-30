@@ -1,0 +1,23 @@
+#!/bin/sh
+# Makes bd (beads) work in new git worktrees. Enable once per clone:
+#   git config core.hooksPath scripts/git-hooks
+#
+# bd trusts a Dolt server per .beads path (~/.config/beads/trusted-endpoints.json),
+# so a new worktree starts untrusted and bd refuses to connect. This copies the main
+# checkout's trusted server to the worktree. The server comes from that private trust
+# file, never from committed config, and BEADS_DOLT_SERVER_HOST is set for this one
+# bd call only (exported globally it would redirect every other bd workspace).
+[ -d .beads ] || exit 0
+chmod 700 .beads  # git checks it out 0755; bd warns on every command
+command -v bd >/dev/null && command -v jq >/dev/null || exit 0
+pins="${XDG_CONFIG_HOME:-$HOME/.config}/beads/trusted-endpoints.json"
+[ -f "$pins" ] || exit 0
+here="$(pwd -P)/.beads"
+main="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/.beads"
+jq -e --arg k "$here" '.workspaces[$k]["dolt-server"]' "$pins" >/dev/null 2>&1 && exit 0
+origin=$(jq -r --arg k "$main" '.workspaces[$k]["dolt-server"] // empty' "$pins")
+host=${origin#mysql://}; host=${host%:*}
+[ -n "$host" ] || exit 0
+BEADS_DOLT_SERVER_HOST="$host" bd dolt status >/dev/null 2>&1 \
+  && echo "beads: trusted $origin for this worktree" >&2
+exit 0
