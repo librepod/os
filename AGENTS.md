@@ -55,6 +55,8 @@ An image device is `lib.mkImage { device, version, modules }`: `imageModules` (t
 - **Read the pinned source of any upstream module you're about to tweak** before writing config against it: resolve the exact `flake.lock` revision (k3s comes from the separate `k3s-nixpkgs` input) and fetch that file, e.g. `https://raw.githubusercontent.com/NixOS/nixpkgs/<rev>/nixos/modules/services/cluster/rancher/default.nix`. Prefer a dedicated first-class option over hand-rolling values into generic escape hatches (`extraKubeletConfig`, `extraFlags`), and check option names still exist — the release channel removes/renames them (e.g. `services.logind.extraConfig` → `services.logind.settings.Login`). Option docs alone lag and omit wiring; the source shows both.
 
 
+> **Contributors:** the issue database lives on the maintainer's private Dolt server. If `bd` is not installed or cannot connect, skip every beads step in this file and track work however you normally would. Do not try to fix or set up the connection.
+
 <!-- BEGIN BEADS INTEGRATION v:1 profile:minimal hash:1105d646 -->
 ## Beads Issue Tracker
 

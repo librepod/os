@@ -222,6 +222,11 @@
       # Local-only (KVM), throwaway: nix build .#ab-spike — A/B image updates with sysupdate
       ab-spike = nixpkgs.legacyPackages.x86_64-linux.callPackage ./checks/ab-spike { inherit nixpkgs; };
 
+      # Local-only (KVM): nix build .#ipv6-guard — inbound IPv6 only from the LAN
+      ipv6-guard = nixpkgs.legacyPackages.x86_64-linux.callPackage ./checks/ipv6-guard {
+        inherit nixpkgs;
+      };
+
       # Local-only (KVM): nix build .#image-e2e — the appliance image with its identity
       # outside Nix, on a box with extra drives
       image-e2e = nixpkgs.legacyPackages.x86_64-linux.callPackage ./checks/image-e2e {
