@@ -31,13 +31,18 @@ pkgs.runCommand "image-updater-test"
     T=$(mktemp -d); STUBS=$T/stubs; D=$T/state
     export CALLS_LOG=$T/calls.log STUBS LIBREPOD_UPDATES_DIR=$D LIBREPOD_RUN_DIR=$T/run \
       LIBREPOD_K3S_DB=$T/db LIBREPOD_OS_RELEASE=$T/os-release LIBREPOD_DEFINITIONS=/defs \
-      TZDIR=${pkgs.tzdata}/share/zoneinfo LIBREPOD_BLESS_BOOT=$STUBS/bin/systemd-bless-boot
+      TZDIR=${pkgs.tzdata}/share/zoneinfo LIBREPOD_BLESS_BOOT=$STUBS/bin/systemd-bless-boot \
+      LIBREPOD_BACKUP_PARTUUID=$T/backup-partuuid LIBREPOD_BY_PARTUUID=$T/by-partuuid LIBREPOD_BACKUP_STAMP=$T/backup-stamp
     export PATH=$STUBS/bin:$PATH
     U=${updater}/bin/librepod-update
     mkdir -p $STUBS/bin
     stub() { printf '#!/bin/sh\necho "%s $*" >> "$CALLS_LOG"\n%s\n' "$1" "$2" > $STUBS/bin/$1; chmod +x $STUBS/bin/$1; }
     stub systemctl 'case "$*" in "start k3s"*) r=no; [ ! -e "$LIBREPOD_UPDATES_DIR/record.json" ] || r=yes; echo "record=$r" >> "$CALLS_LOG";;
-      "stop k3s"*) [ ! -e "$STUBS/cut-on-stop" ] || kill -9 $PPID;; esac'
+      "stop k3s"*) [ ! -e "$STUBS/cut-on-stop" ] || kill -9 $PPID;;
+      "start borgmatic"*) [ ! -e "$STUBS/backup-fails" ] && { [ -e "$STUBS/no-archive" ] || touch "$LIBREPOD_BACKUP_STAMP"; };;
+      "show -P ActiveState borgmatic"*) n=$(cat "$STUBS/backup-running" 2>/dev/null || echo 0) # activating that many times
+        if [ "$n" -gt 0 ]; then echo $((n - 1)) > "$STUBS/backup-running"; echo activating; else echo inactive; fi;;
+      "show -P InactiveExitTimestamp --timestamp=unix borgmatic"*) echo "@$(cat "$STUBS/run-started")";; esac'
     stub systemd-bless-boot 'cat "$STUBS/bless-status"; [ ! -e "$STUBS/bless-fails" ]'
     # list as 260 answers it: `list` names every version, a download held in the
     # slot (STUBS/held, any channel's) too; `list V` says whether the source has V.
@@ -55,13 +60,19 @@ pkgs.runCommand "image-updater-test"
       *" update "*) [ ! -e "$STUBS/update-fails" ];;
       *" pending "*) [ -e "$STUBS/pending" ];; # 260 says yes while a download is acquired
     esac'
-    fresh() { rm -rf $D $T/run $T/db $T/db.restore $STUBS/new-* $STUBS/*-fails $STUBS/pending $STUBS/held; mkdir -p $D $T/run $T/db
+    fresh() { rm -rf $D $T/run $T/db $T/db.restore $STUBS/new-* $STUBS/*-fails $STUBS/pending $STUBS/held \
+                $T/backup-partuuid $T/by-partuuid $T/backup-stamp $STUBS/backup-running $STUBS/run-started $STUBS/no-archive
+              mkdir -p $D $T/run $T/db
               echo before > $T/db/state.db; booted 0.5.0; echo good > $STUBS/bless-status; : > $CALLS_LOG; unset LIBREPOD_NOW; }
     booted() { echo "IMAGE_VERSION=$1" > $LIBREPOD_OS_RELEASE; }
     offer() { echo "$2" > $STUBS/new-$1; }                       # channel, version
     at() { export LIBREPOD_NOW=$(TZ=$1 date -d "$2" +%s); }      # zone, local time
     st() { jq -r "$1" $D/status.json; }
     called() { grep -qF -- "$1" $CALLS_LOG; }
+    lineof() { grep -nF -- "$1" $CALLS_LOG | tail -1 | cut -d: -f1; }   # the last call's line
+    target() { echo "$1" > $T/backup-partuuid; }                 # the backup partition root records
+    disk() { mkdir -p $T/by-partuuid; touch $T/by-partuuid/$1; }  # that partition is plugged in
+    backs_up() { LIBREPOD_BACKUP_UNIT=borgmatic.service "$@"; }   # an image with borgmatic
     not() { ! "$@"; }
     has() { [[ "$1" == *"$2"* ]]; }                              # text, substring
     rec() { echo "$1" > $D/record.json; }
@@ -250,6 +261,58 @@ pkgs.runCommand "image-updater-test"
     ( exec 8> $D/.status.lock; flock 8; : > $T/held; sleep 1; : > $T/released ) &
     while [ ! -e $T/held ]; do sleep 0.05; done
     expect $U status; expect [ -e $T/released ]; wait
+
+    # ---- the backup before an install ------------------------------------------
+    # a target: backed up first, k3s stopped only once the backup is done
+    fresh; offer stable 0.5.1; target p1; disk p1; $U install now; backs_up $U tick
+    expect called "systemctl start borgmatic.service"; expect called "update --offline 0.5.1"
+    expect [ "$(lineof 'start borgmatic')" -lt "$(lineof 'stop k3s')" ]
+    # a run that started before the record ends before k3s stops
+    fresh; offer stable 0.5.1; target p1; disk p1; echo 2 > $STUBS/backup-running; date +%s > $STUBS/run-started
+    $U install now; backs_up $U tick
+    expect [ "$(grep -c 'show -P ActiveState borgmatic' $CALLS_LOG)" = 3 ]
+    expect [ "$(lineof 'show -P ActiveState')" -lt "$(lineof 'stop k3s')" ]
+    expect [ "$(lineof 'start borgmatic')" -lt "$(lineof 'show -P ActiveState')" ]
+    # the unit succeeds without an archive (a condition or borgmatic's soft skip): no install
+    for old in "1 hour ago" ""; do
+      fresh; offer stable 0.5.1; target p1; disk p1; touch $STUBS/no-archive; [ -z "$old" ] || touch -d "$old" $T/backup-stamp
+      $U install now; backs_up $U tick
+      expect called "start borgmatic"; expect not called "stop k3s"; expect [ ! -e $D/record.json ]
+      expect [ "$(st .state)/$(st .detail)" = "failed/did not install 0.5.1: the backup did not run (is the backup disk mounted?); still on 0.5.0" ]
+    done
+    # a joined run's archive counts, even one written before the call; one from before the run doesn't
+    for archived in 30:yes 90:no; do
+      fresh; offer stable 0.5.1; target p1; disk p1; touch $STUBS/no-archive; echo 1 > $STUBS/backup-running
+      echo $(($(date +%s) - 60)) > $STUBS/run-started; touch -d @$(($(date +%s) - ''${archived%:*})) $T/backup-stamp
+      $U install now; backs_up $U tick
+      if [ "''${archived#*:}" = yes ]; then expect called "update --offline 0.5.1"; else expect has "$(st .detail)" "did not run"; fi
+    done
+    # the backup fails: nothing installed, k3s left alone, the reason in the status, the version not blamed
+    fresh; offer stable 0.5.1; target p1; disk p1; touch $STUBS/backup-fails; $U auto on; at UTC "2026-11-15 03:00"; backs_up $U tick
+    expect called "start borgmatic"; expect not called "stop k3s"; expect not called "update --offline"; expect [ ! -e $D/record.json ]
+    expect [ "$(st .state)/$(st .detail)" = "failed/did not install 0.5.1: the backup failed; still on 0.5.0" ]
+    expect not grep -qsx 0.5.1 $D/failed-versions; expect [ "$(st '.failedVersions | length')" = 0 ]
+    # automatic updates wait for the next window, and the reason stays until then
+    at UTC "2026-11-15 03:30"; : > $CALLS_LOG; backs_up $U tick; expect not called "start borgmatic"
+    at UTC "2026-11-15 12:00"; touch $D/check-now; backs_up $U tick
+    expect [ "$(st .state)/$(st .detail)" = "failed/did not install 0.5.1: the backup failed; still on 0.5.0" ]
+    rm $STUBS/backup-fails; at UTC "2026-11-16 02:10"; backs_up $U tick
+    expect called "start borgmatic"; expect called "update --offline 0.5.1"
+    # the owner's install tries again at once, backup included
+    fresh; offer stable 0.5.1; target p1; disk p1; touch $STUBS/backup-fails; $U install now; backs_up $U tick
+    expect [ "$(st .state)" = failed ]; expect [ -e $T/run/backup-failed ]
+    rm $STUBS/backup-fails; $U install now; expect [ ! -e $T/run/backup-failed ]; backs_up $U tick
+    expect called "update --offline 0.5.1"
+    # the backup disk is missing (or root's record is empty): no backup, no install
+    fresh; offer stable 0.5.1; target p1; $U install now; backs_up $U tick
+    expect not called "start borgmatic"; expect not called "stop k3s"
+    expect [ "$(st .state)/$(st .detail)" = "failed/did not install 0.5.1: the backup disk is missing; still on 0.5.0" ]
+    fresh; offer stable 0.5.1; target ""; disk p1; $U install now; backs_up $U tick; expect not called "stop k3s"
+    # no target: no backup partition on root, or no backup in the image; installs without one
+    fresh; offer stable 0.5.1; disk p1; $U install now; backs_up $U tick
+    expect not called "start borgmatic"; expect called "update --offline 0.5.1"
+    fresh; offer stable 0.5.1; target p1; disk p1; $U install now; $U tick
+    expect not called "borgmatic"; expect called "update --offline 0.5.1"
 
     # ---- after the reboot: fallback and finish --------------------------------
     # rolled back: restored, failed list, vacuumed for a retry

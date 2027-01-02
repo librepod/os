@@ -69,6 +69,9 @@
         self.nixosModules.k3s
         self.nixosModules.nfs
         self.nixosModules.data-disk
+        # Backup is firmware: every image backs its PVs up onto its backup disk
+        self.nixosModules.backup-disk
+        self.nixosModules.borgmatic
         self.nixosModules.image
         self.nixosModules.image-updates
         self.nixosModules.os-agent
@@ -100,6 +103,7 @@
         casdoor = import ./modules/casdoor;
         common = import ./modules/common;
         data-disk = ./modules/data-disk;
+        backup-disk = ./modules/backup-disk;
         disko = ./modules/disko;
         borgmatic = import ./modules/borgmatic;
         duplicati = import ./modules/duplicati;
@@ -353,6 +357,11 @@
             assert
               builtins.match "/exports/k3s +127\\.0\\.0\\.1\\([^)]*\\)[[:space:]]*" c.services.nfs.server.exports
               != null;
+            # Backup is firmware: every image backs its PVs up onto the backup
+            # disk the installer claimed (modules/backup-disk), mounted or not.
+            assert c.services.borgmatic.enable;
+            assert c.librepod.borgmatic.repoPath == "/mnt/backup/borg-repo";
+            assert c.fileSystems."/mnt/backup".device == "/dev/disk/librepod-backup";
             pkgs.runCommand "image-profiles-eval"
               {
                 # Same as mk-device: evaluate fully, build nothing.
@@ -413,6 +422,8 @@
 
           image-updater-test = pkgs.callPackage ./checks/image-updater-test.nix { };
           image-health-test = pkgs.callPackage ./checks/image-health-test.nix { };
+          # VM (KVM): backups and installs never overlap.
+          update-backup-test = pkgs.callPackage ./checks/update-backup-test.nix { };
           installer-test = pkgs.callPackage ./checks/installer-test.nix { };
           onboarding-test = pkgs.callPackage ./checks/onboarding-test.nix { };
 

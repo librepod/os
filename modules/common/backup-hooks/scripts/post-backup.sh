@@ -106,11 +106,16 @@ fi
 # Kustomization reconciliation can succeed. flux resume waits for the
 # apply to finish. Bootstrap Jobs will find healthy services and complete.
 log_info "Resuming FluxCD Kustomizations..."
-flux resume kustomization --all --namespace flux-system || {
-  log_error "Failed to resume FluxCD Kustomizations"
-  exit 1
-}
-log_info "FluxCD Kustomizations resumed and reconciled"
+# Not installed (see pre-backup.sh): nothing was suspended, nothing to resume.
+if k3s kubectl get crd kustomizations.kustomize.toolkit.fluxcd.io >/dev/null 2>&1; then
+  flux_out=$(flux resume kustomization --all --namespace flux-system 2>&1) || {
+    log_error "Failed to resume FluxCD Kustomizations: $flux_out"
+    exit 1
+  }
+  log_info "FluxCD Kustomizations resumed and reconciled"
+else
+  log_info "FluxCD is not installed here: no Kustomizations to resume"
+fi
 
 # Consume the state file only after FULL success (scale-ups and Kustomization
 # resume): it is the trigger for borgmatic-recovery.service at boot and the

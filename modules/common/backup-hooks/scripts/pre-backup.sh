@@ -40,11 +40,17 @@ log_info "Starting pre-backup script..."
 # Step 1: Suspend FluxCD Kustomizations
 # This prevents Flux from re-creating pods we're about to scale down
 log_info "Suspending FluxCD Kustomizations..."
-flux suspend kustomization --all --namespace flux-system || {
-  log_error "Failed to suspend FluxCD Kustomizations"
-  exit 1
-}
-log_info "FluxCD Kustomizations suspended"
+# Without Flux's toolkit on the cluster (its operator is still installing, or
+# cannot reach its registry) nothing reconciles: there is nothing to suspend.
+if k3s kubectl get crd kustomizations.kustomize.toolkit.fluxcd.io >/dev/null 2>&1; then
+  flux_out=$(flux suspend kustomization --all --namespace flux-system 2>&1) || {
+    log_error "Failed to suspend FluxCD Kustomizations: $flux_out"
+    exit 1
+  }
+  log_info "FluxCD Kustomizations suspended"
+else
+  log_info "FluxCD is not installed here: no Kustomizations to suspend"
+fi
 
 # Step 2: Suspend HelmReleases
 # HelmRelease controller runs independently of Kustomizations.
