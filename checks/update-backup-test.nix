@@ -93,6 +93,11 @@ pkgs.testers.runNixOSTest {
         "test -e /dev/disk/by-partuuid/$(cat /etc/librepod/backup-partuuid)",
     )
 
+    with subtest("no backup disk mounted: the run is skipped before anything is backed up"):
+        machine.succeed("systemctl start borgmatic.service")  # what the timer does; returns at once
+        assert order() == [], order()  # not even the pre-backup hook: nothing is scaled down
+        machine.succeed("mkdir -p '/media/USB DISK' && mount -t tmpfs tmpfs '/media/USB DISK'")
+
     with subtest("an install waits for the backup that is running, and stops k3s only after it"):
         machine.succeed("touch /run/test/hold-backup /run/test/hold-install")
         machine.succeed("systemctl start --no-block borgmatic.service")  # as its timer does
@@ -116,16 +121,16 @@ pkgs.testers.runNixOSTest {
     with subtest("the timer's catch-up during a new version's health gate is skipped"):
         # The new version's first boot: the record stays until the gate passes.
         machine.succeed(f"""echo '{{"from":"0.4.9","to":"0.5.0","phase":"installed"}}' > {S}/record.json""")
-        before = machine.succeed("systemctl show -P InactiveExitTimestampMonotonic borgmatic.service").strip()
         machine.succeed(
             "mkdir -p /var/lib/systemd/timers",
             "touch -d '2 days ago' /var/lib/systemd/timers/stamp-borgmatic.timer",
             "systemctl start borgmatic.timer",  # Persistent: the run it missed fires now
         )
-        machine.wait_until_succeeds(
-            f"[ $(systemctl show -P InactiveExitTimestampMonotonic borgmatic.service) != {before} ]"
-        )
-        machine.wait_until_succeeds("[ $(systemctl show -P ActiveState borgmatic.service) = inactive ]")
+        # Fired (the timer's stamp is fresh) and dealt with. A skipped run leaves
+        # no trace in the unit's own timestamps, so none is looked at.
+        stamp = "/var/lib/systemd/timers/stamp-borgmatic.timer"
+        machine.wait_until_succeeds(f"[ $(stat -c %Y {stamp}) -gt $(date -d '1 day ago' +%s) ]")
+        machine.wait_until_succeeds("! systemctl list-jobs --no-legend | grep -q borgmatic.service")
         assert order().count("backup-start") == 1, order()
         # The gate passed and finish dropped the record: backups run again.
         machine.succeed("systemctl stop borgmatic.timer", f"rm {S}/record.json", "systemctl start borgmatic.service")

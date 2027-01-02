@@ -109,8 +109,10 @@ in
       # and no other run starts while the record says an install or its health
       # gate is in flight. The gate needs no ordering on borgmatic-recovery:
       # nothing it checks is a workload or Flux, all that recovery touches.
+      # A [Unit] condition, the same skip as ExecCondition: that one takes a
+      # single command, and modules/borgmatic owns it (the disk must be mounted).
       borgmatic = lib.mkIf config.services.borgmatic.enable {
-        serviceConfig.ExecCondition = "${pkgs.coreutils}/bin/test ! -e /var/lib/librepod/updates/record.json";
+        unitConfig.ConditionPathExists = "!/var/lib/librepod/updates/record.json";
       };
 
     };

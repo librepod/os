@@ -186,7 +186,13 @@ in
       # Persistent timer fires a catch-up backup while recovery is restoring.
       "borgmatic-recovery.service"
     ];
+    # No disk, no run. ensure-repo's soft skip (exit 75) comes too late: the
+    # pre-backup hook runs first and scales the fleet down for nothing. The
+    # condition skips the whole unit without failing it: a device without a
+    # backup disk sees nothing at 03:15, and an install stops at "did not run".
+    # ponytail: a mounted directory only; a remote repository needs an option.
     serviceConfig = backupHooks.stopPostConfig // {
+      ExecCondition = "${pkgs.util-linux}/bin/findmnt ${lib.escapeShellArg mountPoint}";
       ExecStartPre = [
         "${pkgs.coreutils}/bin/mkdir -p /run/borgmatic"
         "${generateSourcesScript}/bin/borgmatic-generate-sources"
