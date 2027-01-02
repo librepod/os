@@ -118,11 +118,15 @@ then, with nothing known to install, is dropped.
   changed, and the version is not in the list); k3s's data could not be
   restored; or the record of the install in flight was unreadable.
 - The install owns the backup. On a device with a backup disk
-  (`/etc/librepod/backup-partuuid`) and an image that backs up, every install
-  starts with a backup (`detail`: `backing up before installing X`); one
-  already running is waited for, not repeated. No backup starts while an
-  install or its health gate is in flight; a scheduled run that falls then is
-  skipped. A device without a backup disk installs without a backup.
+  (`/etc/librepod/backup-partuuid`), every install starts with a backup
+  (`detail`: `backing up before installing X`); one already running is waited
+  for, not repeated. No backup starts while an install or its health gate is in
+  flight; a scheduled run that falls then is skipped. A device without a backup
+  disk installs without a backup.
+- Every image backs up to the backup disk: it is mounted at `/mnt/backup`, and
+  borgmatic writes the volumes' archives to `/mnt/backup/borg-repo` every night
+  at 03:15. Without the disk mounted no backup starts, so nothing is scaled
+  down; the install then stops with `the backup did not run`.
 - A backup counts only if it wrote an archive: after each one, the backup
   touches `/var/lib/librepod/backup/last-success`, and the install needs it
   touched since the backup started. A backup that exits without an

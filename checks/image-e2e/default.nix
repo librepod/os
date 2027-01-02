@@ -204,6 +204,9 @@ hostPkgs.testers.runNixOSTest {
           "-device nvme,serial=otherdata,drive=otherdata"
           "-drive if=none,id=data,format=qcow2,file=$DATA_DISK"
           "-device nvme,serial=data,drive=data"
+          # The disk the installer claimed: the device's backup target.
+          "-drive if=none,id=backup,format=qcow2,file=$BACKUP_DISK"
+          "-device nvme,serial=backup,drive=backup"
           "-device ahci,id=ahci"
           "-drive if=none,id=foreign,format=qcow2,file=$FOREIGN_DISK"
           "-device ide-hd,bus=ahci.0,serial=foreign,drive=foreign"
@@ -462,6 +465,14 @@ hostPkgs.testers.runNixOSTest {
       with subtest("PVs land on the data disk"):
           assert pod.succeed("findmnt -no PARTLABEL /mnt/k3s").strip() == "librepod-data"
           pod.succeed("findmnt /exports/k3s")
+
+      with subtest("the backup disk is mounted; borgmatic backs up onto it"):
+          assert pod.succeed("findmnt -no PARTLABEL /mnt/backup").strip() == "librepod-backup"
+          pod.succeed("systemctl is-enabled borgmatic.timer")
+          pod.succeed("systemctl start borgmatic.service", "test -e /var/lib/librepod/backup/last-success")
+          # An archive, on that disk. borg itself: a hand-run `borgmatic` can't
+          # read the config, whose source list only the unit's ExecStartPre writes.
+          pod.succeed("${hostPkgs.borgbackup}/bin/borg list /mnt/backup/borg-repo --last 1")
 
       with subtest("avahi is the only mDNS responder"):
           # <name>.local is how owners find the device; a second stack makes it unreliable
